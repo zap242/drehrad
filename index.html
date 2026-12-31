@@ -396,6 +396,21 @@ async function api(method,params){
   return r;
 }
 const streamUrl=id=>url('stream',{id});
+/* Server wecken: ein paar Bytes eines Zufallstitels lesen, damit die NAS ihre Festplatten hochfährt
+   (echtes Wake-on-LAN kann ein Browser nicht senden). Beim Start, beim Serverwechsel, bei Rückkehr nach 10 min. */
+let wokeAt=0;
+async function wakeServer(force){
+  if(!cfg.t||/demo\.navidrome\.org/.test(cfg.server)||(!force&&Date.now()-wokeAt<600000))return;
+  wokeAt=Date.now();
+  try{
+    const song=(((await api('getRandomSongs',{size:1})).randomSongs||{}).song||[])[0];if(!song)return;
+    const ctl=new AbortController();
+    const r=await fetch(url('stream',{id:song.id,format:'raw'}),{signal:ctl.signal,cache:'no-store'});
+    if(r.body)await r.body.getReader().read();
+    ctl.abort();
+  }catch(e){wokeAt=0}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&audio.paused)wakeServer()});
 // Nur zwei Covergrößen: weniger Rechenarbeit für die NAS, mehr Treffer im Cache
 const ART_SM=256,ART_LG=600;
 const coverUrl=(id,size)=>!id?'':/^https?:/.test(id)?id:url('getCoverArt',{id,size});
@@ -498,8 +513,8 @@ function songItem(sg,list,i,showAlbum){
 const shuffleArr=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const songsOf=(list,showAlbum)=>list.map((s,i)=>songItem(s,list,i,showAlbum));
 
-const APP_VERSION='0.72';
-const APP_DATE='31.12.2026, 01:27';
+const APP_VERSION='0.73';
+const APP_DATE='31.12.2026, 23:15';
 /* Selbst-Aktualisierung: beim Start die Datei frisch von der NAS holen. Ist sie neuer, unter
    einer neuen Adresse laden (umgeht den iOS-Cache). sessionStorage verhindert Schleifen. */
 // Prüft beide Dateinamen im selben Ordner (drehrad.html und drehrad-app.html): egal welche Datei
@@ -759,7 +774,7 @@ function useProfile(i){
   const p=cfg.profiles[i];if(!p)return;
   const changed=cfg.server!==p.server||cfg.u!==p.u;
   Object.assign(cfg,{server:p.server,u:p.u,s:p.s,t:p.t});cfg.active=i;saveCfg();
-  if(changed){counts=null;audio.pause();audio.removeAttribute('src');st.queue=[];st.qi=-1;st.curated=false;setBg(null)}
+  if(changed){counts=null;audio.pause();audio.removeAttribute('src');st.queue=[];st.qi=-1;st.curated=false;setBg(null);wakeServer(true)}
 }
 function serverItems(){
   return cfg.profiles.map((p,i)=>({label:p.name,sub:p.u+' @ '+host(p.server),chip:i===cfg.active?'Aktiv':'',go:{type:'srv',i,title:p.name}}))
@@ -1578,6 +1593,7 @@ PREFS[6].sub=spLabel();
 PREFS.find(x=>x.act==='saver').sub=saverLabel();PREFS.find(x=>x.act==='netcover').sub=netLabel();
 render();
 if(!cfg.t)push({type:'settings',title:'Neuer Server',edit:-1});
+wakeServer(true);
 if(location.protocol==='https:'&&cfg.server.startsWith('http:')){
   console.warn('Seite läuft über https, Server über http: der Browser blockiert das.');
 }
